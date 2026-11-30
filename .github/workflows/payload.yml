@@ -32,6 +32,10 @@ jobs:
       run: |
         cd plugin/demo && make clean all PS5_PAYLOAD_SDK=/opt/ps5-payload-sdk
 
+    - name: Build hwmonitor plugin
+      run: |
+        cd plugin/hwmonitor && make clean all PS5_PAYLOAD_SDK=/opt/ps5-payload-sdk
+
     - name: Upload
       uses: actions/upload-artifact@v4
       with:
@@ -39,6 +43,7 @@ jobs:
         path: |
           websrv-ps5.elf
           plugin/demo/demo.so
+          plugin/hwmonitor/hwmonitor.so
         if-no-files-found: error
 
   release:
@@ -60,4 +65,6 @@ jobs:
         with:
           tag_name: ${{ github.ref_name }}
           prerelease: true
-          files: websrv-ps5.elf
+          files: |
+            websrv-ps5.elf
+            plugin/hwmonitor/hwmonitor.so
