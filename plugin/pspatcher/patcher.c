@@ -165,7 +165,7 @@ static int do_memmap(pid_t pid, size_t maddr, const char* offset, const char* si
     int ret = map_target_process_memory(pid, maddr, soffset, ssize);
     if (ret)
     {
-        if_notify(_debug, "%s: map memory with size %s failed\n", offset, size);
+        if_notify(_debug, "%s: map memory with size %s failed", offset, size);
     }
 
     return ret;
@@ -179,7 +179,7 @@ static int apply_patch(pid_t pid, bool enable, size_t maddr, const char* offset,
 
     if (data_len != patch_len || data_len % 2)
     {
-        if_notify(_debug, "%s: patch data not correct\n", offset);
+        if_notify(_debug, "%s: patch data not correct", offset);
         return -1;
     }
 
@@ -187,7 +187,7 @@ static int apply_patch(pid_t pid, bool enable, size_t maddr, const char* offset,
     if (read_target_process_memory(pid, maddr, soffset, buf, data_len / 2))
     {
         free(buf);
-        if_notify(_debug, "%s: read memory failed\n", offset);
+        if_notify(_debug, "%s: read memory failed", offset);
         return -2;
     }
 
@@ -197,24 +197,24 @@ static int apply_patch(pid_t pid, bool enable, size_t maddr, const char* offset,
         int no_match = mem_match(data, data_len, buf);
         if (no_match && !mem_match(patch, data_len, buf)) // not match org data but match patch data
         {
-            if_notify(_debug, "%s: already patched\n", offset);
+            if_notify(_debug, "%s: already patched", offset);
         }
         else if (!no_match) // match org data or not match patch data
         {
             mem_patch(patch, data_len, buf);
             if (!write_target_process_memory(pid, maddr, soffset, buf, data_len / 2))
             {
-                if_notify(_debug, "%s: patch OK\n", offset);
+                if_notify(_debug, "%s: patch OK", offset);
             }
             else
             {
-                if_notify(_debug, "%s: patch Failed\n", offset);
+                if_notify(_debug, "%s: patch Failed", offset);
                 ret = -3;
             }
         } 
         else
         {
-            if_notify(_debug, "%s: not patched\n", offset);
+            if_notify(_debug, "%s: not patched", offset);
             ret = -4;
         }
     }
@@ -223,24 +223,24 @@ static int apply_patch(pid_t pid, bool enable, size_t maddr, const char* offset,
         int no_match = mem_match(patch, data_len, buf);
         if (no_match && !mem_match(data, data_len, buf)) // not match patch data but match org data
         {
-            if_notify(_debug, "%s: already restored\n", offset);
+            if_notify(_debug, "%s: already restored", offset);
         }
         else if (!no_match) // match patch data or not match org data
         {
             mem_patch(data, data_len, buf);
             if (!write_target_process_memory(pid, maddr, soffset, buf, data_len / 2))
             {
-                if_notify(_debug, "%s: restore OK\n", offset);
+                if_notify(_debug, "%s: restore OK", offset);
             }
             else
             {
-                if_notify(_debug, "%s: restore Failed\n", offset);
+                if_notify(_debug, "%s: restore Failed", offset);
                 ret = -3;
             }
         }
         else
         {
-            if_notify(_debug, "%s: not restored\n", offset);
+            if_notify(_debug, "%s: not restored", offset);
             ret = -4;
         }
     }
@@ -255,13 +255,13 @@ int apply_patches(pid_t pid)
     const json_t* json = json_getProperty(_json, "module");
     if (!json || json_getType(json) != JSON_TEXT)
     {
-        if_notify(_debug, "%s", "No module defined\n");
+        if_notify(_debug, "%s", "No module defined");
         return -1;
     }
 
     if (get_target_module_address(pid, json_getValue(json), &module_addr))
     {
-        if_notify(_debug, "Can not get module %s address\n", json_getValue(json));
+        if_notify(_debug, "Can not get module %s address", json_getValue(json));
         return -1;
     }
 
@@ -324,11 +324,11 @@ int apply_patches(pid_t pid)
         if (ret)
         {
             failed_count++;
-            notify("Applying patch: %s [%s] failed\n", name, enable ? "Enable" : "Disable");
+            notify("Applying patch: %s [%s] failed", name, enable ? "Enable" : "Disable");
         }
         else
         {
-            notify("Applying patch: %s [%s] OK\n", name, enable ? "Enable" : "Disable");
+            notify("Applying patch: %s [%s] OK", name, enable ? "Enable" : "Disable");
         }
     }
 
