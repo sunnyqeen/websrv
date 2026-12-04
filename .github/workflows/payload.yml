@@ -40,6 +40,10 @@ jobs:
       run: |
         cd plugin/pspatcher && make clean all PS5_PAYLOAD_SDK=/opt/ps5-payload-sdk
 
+    - name: Build psprocess plugin
+      run: |
+        cd plugin/psprocess && make clean all PS5_PAYLOAD_SDK=/opt/ps5-payload-sdk
+
     - name: Upload
       uses: actions/upload-artifact@v4
       with:
@@ -49,6 +53,7 @@ jobs:
           plugin/demo/demo.so
           plugin/hwmonitor/hwmonitor.so
           plugin/pspatcher/pspatcher.so
+          plugin/psprocess/psprocess.so
         if-no-files-found: error
 
   release:
@@ -74,3 +79,4 @@ jobs:
             websrv-ps5.elf
             plugin/hwmonitor/hwmonitor.so
             plugin/pspatcher/pspatcher.so
+            plugin/psprocess/psprocess.so
