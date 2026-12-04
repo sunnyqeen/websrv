@@ -33,16 +33,16 @@ along with this program; see the file COPYING. If not, see
 
 typedef const char* (*plugin_register_url_fn)(void);
 typedef int (*plugin_handle_request_fn)(plugin_context_t ctx,
-					const char* url,
-					const char* method,
-					const plugin_query_data_t* query,
-					const plugin_post_data_t* post,
-					plugin_response_fn respond);
+                                        const char* url,
+                                        const char* method,
+                                        const plugin_query_data_t* query,
+                                        const plugin_post_data_t* post,
+                                        plugin_response_fn respond);
 
 
 static enum MHD_Result
 plugin_queue_response(struct MHD_Connection* conn,
-		      const plugin_response_data_t* resp) {
+                      const plugin_response_data_t* resp) {
   struct MHD_Response* mresp;
   plugin_response_header_t* hdr;
   enum MHD_Result ret = MHD_NO;
@@ -52,7 +52,7 @@ plugin_queue_response(struct MHD_Connection* conn,
   }
 
   if(!(mresp=MHD_create_response_from_buffer(resp->body_len, (void*)resp->body,
-					     MHD_RESPMEM_MUST_COPY))) {
+                                             MHD_RESPMEM_MUST_COPY))) {
     return MHD_NO;
   }
 
@@ -91,6 +91,7 @@ typedef struct plugin_entry {
 
 
 static plugin_entry_t* g_plugins = 0;
+static plugin_entry_t* g_plugins_tail = 0;
 static pthread_mutex_t g_plugins_lock = PTHREAD_MUTEX_INITIALIZER;
 
 
@@ -205,7 +206,7 @@ plugin_try_load(const char* path, const char* basename) {
   soname = plugin_soname_from_basename(basename);
   if(!soname) {
     fprintf(stderr, "plugin: %s: invalid plugin filename (expected <soname>.so)\n",
-	    path);
+            path);
     return;
   }
 
@@ -255,7 +256,7 @@ plugin_try_load(const char* path, const char* basename) {
   url_prefix = plugin_normalize_url_prefix(raw_url);
   if(!url_prefix) {
     fprintf(stderr, "plugin: %s: invalid URL from %s: %s\n",
-	    path, sym_register, raw_url);
+            path, sym_register, raw_url);
     dlclose(handle);
     free(soname);
     return;
@@ -264,7 +265,7 @@ plugin_try_load(const char* path, const char* basename) {
   for(entry=g_plugins; entry; entry=entry->next) {
     if(!strcmp(entry->url_prefix, url_prefix)) {
       fprintf(stderr, "plugin: %s: URL %s already registered by %s\n",
-	      path, url_prefix, entry->path);
+              path, url_prefix, entry->path);
       free(url_prefix);
       free(soname);
       dlclose(handle);
@@ -285,8 +286,12 @@ plugin_try_load(const char* path, const char* basename) {
   entry->soname = soname;
   entry->url_prefix = url_prefix;
   entry->handle_request = handle_request;
-  entry->next = g_plugins;
-  g_plugins = entry;
+  if(g_plugins_tail) {
+    g_plugins_tail->next = entry;
+  } else {
+    g_plugins = entry;
+  }
+  g_plugins_tail = entry;
 
   printf("plugin: loaded %s at %s\n", path, url_prefix);
 }
@@ -344,6 +349,7 @@ plugin_unload_unlocked(void) {
   }
 
   g_plugins = 0;
+  g_plugins_tail = 0;
 }
 
 
@@ -410,7 +416,7 @@ plugin_query_free(query_data_t* data) {
 
 static enum MHD_Result
 plugin_query_iterator(void* cls, enum MHD_ValueKind kind,
-		      const char* key, const char* value) {
+                      const char* key, const char* value) {
   struct query_collect* collected = cls;
   query_data_t* node;
   size_t len;
@@ -455,7 +461,7 @@ plugin_query_iterator(void* cls, enum MHD_ValueKind kind,
 
 enum MHD_Result
 plugin_request(struct MHD_Connection* conn, const char* url,
-	       const char* method, const plugin_post_data_t* post) {
+               const char* method, const plugin_post_data_t* post) {
   plugin_entry_t* entry;
   plugin_entry_t* match = 0;
   struct query_collect collected;
@@ -466,7 +472,7 @@ plugin_request(struct MHD_Connection* conn, const char* url,
   collected.head = 0;
   collected.failed = 0;
   MHD_get_connection_values(conn, MHD_GET_ARGUMENT_KIND,
-			    plugin_query_iterator, &collected);
+                            plugin_query_iterator, &collected);
   if(collected.failed) {
     plugin_query_free(collected.head);
     return MHD_NO;
@@ -488,8 +494,8 @@ plugin_request(struct MHD_Connection* conn, const char* url,
   }
 
   ret = match->handle_request((plugin_context_t)conn, url, method,
-			      (const plugin_query_data_t*)collected.head,
-			      post, plugin_respond) == 0 ? MHD_YES : MHD_NO;
+                              (const plugin_query_data_t*)collected.head,
+                              post, plugin_respond) == 0 ? MHD_YES : MHD_NO;
   pthread_mutex_unlock(&g_plugins_lock);
   plugin_query_free(collected.head);
   return ret;
@@ -521,12 +527,12 @@ plugin_list_request(struct MHD_Connection* conn) {
   }
 
   len += snprintf(body + len, cap - len,
-		  "<!DOCTYPE html>"
-		  "<html><head><title>Plugins</title></head>"
-		  "<body><h1>Plugins</h1>"
-		  "<form method=\"GET\" action=\"/plugin\">"
-		  "<button type=\"submit\" name=\"scan\" value=\"1\">"
-		  "Scan plugins</button></form>");
+                  "<!DOCTYPE html>"
+                  "<html><head><title>Plugins</title></head>"
+                  "<body><h1>Plugins</h1>"
+                  "<form method=\"GET\" action=\"/plugin\">"
+                  "<button type=\"submit\" name=\"scan\" value=\"1\">"
+                  "Scan plugins</button></form>");
   if(scan) {
     len += snprintf(body + len, cap - len, "<p>New plugins loaded.</p>");
   }
@@ -538,8 +544,8 @@ plugin_list_request(struct MHD_Connection* conn) {
 
     label = (label && label[1]) ? label + 1 : entry->url_prefix;
     n = snprintf(body + len, cap - len,
-		 "<li><a href=\"%s\">%s</a></li>",
-		 entry->url_prefix, label);
+                 "<li><a href=\"%s\">%s</a></li>",
+                 entry->url_prefix, label);
 
     if(n < 0 || (size_t)n >= cap - len) {
       pthread_mutex_unlock(&g_plugins_lock);
