@@ -36,5 +36,6 @@ enum MHD_Result plugin_request(struct MHD_Connection* conn,
 
 /**
  * Respond to GET /plugin with an HTML list of loaded plugins.
+ * GET /plugin?scan=1 scans for plugins that are not already loaded.
  */
 enum MHD_Result plugin_list_request(struct MHD_Connection* conn);

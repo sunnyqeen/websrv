@@ -17,6 +17,7 @@ along with this program; see the file COPYING. If not, see
 #include <dirent.h>
 #include <dlfcn.h>
 #include <limits.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -90,6 +91,7 @@ typedef struct plugin_entry {
 
 
 static plugin_entry_t* g_plugins = 0;
+static pthread_mutex_t g_plugins_lock = PTHREAD_MUTEX_INITIALIZER;
 
 
 static const char* const plugin_scan_roots[] = {
@@ -210,7 +212,7 @@ plugin_try_load(const char* path, const char* basename) {
   for(entry=g_plugins; entry; entry=entry->next) {
     if(!strcmp(entry->soname, soname)) {
       fprintf(stderr, "plugin: %s: %s.so already loaded from %s\n",
-	      path, soname, entry->path);
+              path, soname, entry->path);
       free(soname);
       return;
     }
@@ -327,8 +329,8 @@ plugin_scan_dir(const char* dir) {
 }
 
 
-void
-plugin_unload_all(void) {
+static void
+plugin_unload_unlocked(void) {
   plugin_entry_t* entry;
   plugin_entry_t* next;
 
@@ -345,15 +347,36 @@ plugin_unload_all(void) {
 }
 
 
-void
-plugin_load_all(void) {
+static void
+plugin_scan_unlocked(void) {
   size_t i;
-
-  plugin_unload_all();
 
   for(i=0; i<sizeof(plugin_scan_roots)/sizeof(plugin_scan_roots[0]); i++) {
     plugin_scan_dir(plugin_scan_roots[i]);
   }
+}
+
+
+static void
+plugin_load_unlocked(void) {
+  plugin_unload_unlocked();
+  plugin_scan_unlocked();
+}
+
+
+void
+plugin_unload_all(void) {
+  pthread_mutex_lock(&g_plugins_lock);
+  plugin_unload_unlocked();
+  pthread_mutex_unlock(&g_plugins_lock);
+}
+
+
+void
+plugin_load_all(void) {
+  pthread_mutex_lock(&g_plugins_lock);
+  plugin_load_unlocked();
+  pthread_mutex_unlock(&g_plugins_lock);
 }
 
 
@@ -440,18 +463,6 @@ plugin_request(struct MHD_Connection* conn, const char* url,
   size_t best = 0;
   size_t len;
 
-  for(entry=g_plugins; entry; entry=entry->next) {
-    len = strlen(entry->url_prefix);
-    if(plugin_url_matches(entry->url_prefix, url) && len >= best) {
-      match = entry;
-      best = len;
-    }
-  }
-
-  if(!match) {
-    return MHD_NO;
-  }
-
   collected.head = 0;
   collected.failed = 0;
   MHD_get_connection_values(conn, MHD_GET_ARGUMENT_KIND,
@@ -461,9 +472,25 @@ plugin_request(struct MHD_Connection* conn, const char* url,
     return MHD_NO;
   }
 
+  pthread_mutex_lock(&g_plugins_lock);
+  for(entry=g_plugins; entry; entry=entry->next) {
+    len = strlen(entry->url_prefix);
+    if(plugin_url_matches(entry->url_prefix, url) && len >= best) {
+      match = entry;
+      best = len;
+    }
+  }
+
+  if(!match) {
+    pthread_mutex_unlock(&g_plugins_lock);
+    plugin_query_free(collected.head);
+    return MHD_NO;
+  }
+
   ret = match->handle_request((plugin_context_t)conn, url, method,
 			      (const plugin_query_data_t*)collected.head,
 			      post, plugin_respond) == 0 ? MHD_YES : MHD_NO;
+  pthread_mutex_unlock(&g_plugins_lock);
   plugin_query_free(collected.head);
   return ret;
 }
@@ -472,6 +499,8 @@ plugin_request(struct MHD_Connection* conn, const char* url,
 enum MHD_Result
 plugin_list_request(struct MHD_Connection* conn) {
   plugin_entry_t* entry;
+  const char* scan_arg;
+  int scan;
   char* body;
   size_t cap = 4096;
   size_t len = 0;
@@ -483,10 +512,25 @@ plugin_list_request(struct MHD_Connection* conn) {
     return MHD_NO;
   }
 
+  scan_arg = MHD_lookup_connection_value(conn, MHD_GET_ARGUMENT_KIND, "scan");
+  scan = scan_arg && !strcmp(scan_arg, "1");
+
+  pthread_mutex_lock(&g_plugins_lock);
+  if(scan) {
+    plugin_scan_unlocked();
+  }
+
   len += snprintf(body + len, cap - len,
 		  "<!DOCTYPE html>"
 		  "<html><head><title>Plugins</title></head>"
-		  "<body><h1>Plugins</h1><ul>");
+		  "<body><h1>Plugins</h1>"
+		  "<form method=\"GET\" action=\"/plugin\">"
+		  "<button type=\"submit\" name=\"scan\" value=\"1\">"
+		  "Scan plugins</button></form>");
+  if(scan) {
+    len += snprintf(body + len, cap - len, "<p>New plugins loaded.</p>");
+  }
+  len += snprintf(body + len, cap - len, "<ul>");
 
   for(entry=g_plugins; entry; entry=entry->next) {
     const char* label = strrchr(entry->url_prefix, '/');
@@ -498,11 +542,14 @@ plugin_list_request(struct MHD_Connection* conn) {
 		 entry->url_prefix, label);
 
     if(n < 0 || (size_t)n >= cap - len) {
+      pthread_mutex_unlock(&g_plugins_lock);
       free(body);
       return MHD_NO;
     }
     len += (size_t)n;
   }
+
+  pthread_mutex_unlock(&g_plugins_lock);
 
   len += snprintf(body + len, cap - len, "</ul></body></html>");
 
