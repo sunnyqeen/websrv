@@ -32,7 +32,8 @@ static const char PAGE_HEAD[] =
   "<html><head><meta charset=\"utf-8\">"
   "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
   "<title>pspatcher</title><style>"
-  "body{font-family:sans-serif;max-width:40rem;margin:1.5rem auto;padding:0 1rem;color:#222}"
+  "body{font-family:sans-serif;font-size:16px;max-width:40rem;margin:1.5rem auto;"
+  "padding:0 1rem;color:#222}"
   "h1{font-size:1.4rem}"
   ".k{margin:1rem 0 0;color:#666;font-size:.85rem}"
   ".v{margin:.15rem 0 0;font-size:1.1rem}"
@@ -50,9 +51,16 @@ static const char PAGE_HEAD[] =
   ".switch input:checked+.slider:before{transform:translateX(20px)}"
   ".actions{display:flex;gap:.75rem;align-items:center;margin-top:1.2rem}"
   "button,a.btn{font:inherit;padding:.5rem 1rem;border:0;border-radius:6px;"
-  "background:#2a7;color:#fff;text-decoration:none;cursor:pointer}"
+  "background:#2a7;color:#fff;text-decoration:none;cursor:pointer;"
+  "display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;"
+  "min-width:5rem;min-height:2.7rem;text-align:center}"
   "a.btn{background:#555}"
   "button:disabled{background:#bbb;color:#eee;cursor:not-allowed}"
+  "@media(max-width:600px){"
+  "body{font-size:17px;margin:.75rem auto;padding:0 .75rem}"
+  "h1{font-size:1.3rem}.row{padding:.8rem 0}"
+  ".actions{flex-wrap:wrap}"
+  "}"
   "</style></head><body><main><h1>pspatcher</h1>";
 
 static const char PAGE_FOOT[] = "</main></body></html>";

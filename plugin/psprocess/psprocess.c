@@ -46,7 +46,8 @@ static const char PAGE_HEAD[] =
   "<html><head><meta charset=\"utf-8\">"
   "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
   "<title>psprocess</title><style>"
-  "body{font-family:sans-serif;max-width:40rem;margin:1.5rem auto;padding:0 1rem;color:#222}"
+  "body{font-family:sans-serif;font-size:16px;max-width:40rem;margin:1.5rem auto;"
+  "padding:0 1rem;color:#222}"
   "h1{font-size:1.4rem}"
   ".note{color:#a40}"
   ".ok{color:#173}"
@@ -89,9 +90,31 @@ static const char PAGE_HEAD[] =
   ".switch input:checked+.slider:before{transform:translateX(20px)}"
   ".actions{display:flex;gap:.75rem;align-items:center;margin-top:1.2rem}"
   "button,a.btn{font:inherit;padding:.4rem .9rem;border:0;border-radius:6px;"
-  "background:#a33;color:#fff;text-decoration:none;cursor:pointer}"
+  "background:#a33;color:#fff;text-decoration:none;cursor:pointer;"
+  "display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;"
+  "min-width:5rem;min-height:2.7rem;text-align:center}"
   "button.refresh,a.btn{background:#555}"
   "button:disabled{background:#bbb;color:#eee;cursor:not-allowed}"
+  "@media(max-width:600px){"
+  "body{font-size:17px;margin:.75rem auto;padding:0 .75rem}"
+  "h1{font-size:1.3rem}"
+  ".tabs{gap:.2rem}.tabs a{flex:1;text-align:center;padding:.65rem .25rem}"
+  ".frame{padding:0 .75rem .5rem}"
+  ".head,.user-head{display:none}"
+  ".row{grid-template-columns:minmax(0,1fr) auto;gap:.35rem .75rem;padding:.8rem 0}"
+  ".row .name{grid-column:1/-1;font-weight:600}"
+  ".row .title-id,.row .pid{grid-column:1;font-size:.9rem}"
+  ".row .title-id:before{content:\"Title ID: \";color:#666}"
+  ".row .pid:before{content:\"PID: \";color:#666}"
+  ".row .kill-form{grid-column:2;grid-row:2/4;align-self:center}"
+  ".row .kill-form button{min-width:5rem}"
+  ".user-row{grid-template-columns:1fr;gap:.35rem;padding:.8rem 0;font-size:1rem}"
+  ".user-row .user-name{font-weight:600}"
+  ".user-row .user-psn:before{content:\"PSNId: \";color:#666}"
+  ".user-row .user-rplay:before{content:\"RPlayId: \";color:#666}"
+  ".user-row .user-status:before{content:\"Status: \";color:#666}"
+  ".sysrow{font-size:.95rem}"
+  "}"
   "</style></head><body><main><h1>psprocess</h1>";
 
 static const char PAGE_FOOT[] = "</main></body></html>";
@@ -446,27 +469,29 @@ page_build(char* buf, size_t cap, size_t* out_len, pid_t self,
       for(i=0; i<users->count; i++) {
         const user_info_t* user = &users->users[i];
 
-        if(page_append(buf, cap, &len, "<div class=\"user-row\"><span>")) {
+        if(page_append(buf, cap, &len,
+                       "<div class=\"user-row\"><span class=\"user-name\">")) {
           return -1;
         }
         if(page_text(buf, cap, &len, user->name)) {
           return -1;
         }
-        if(page_append(buf, cap, &len, "</span><span>")) {
+        if(page_append(buf, cap, &len, "</span><span class=\"user-psn\">")) {
           return -1;
         }
         if(page_text(buf, cap, &len,
                      user->psn_id[0] ? user->psn_id : "none")) {
           return -1;
         }
-        if(page_append(buf, cap, &len, "</span><span>")) {
+        if(page_append(buf, cap, &len, "</span><span class=\"user-rplay\">")) {
           return -1;
         }
         if(page_text(buf, cap, &len,
                      user->rplay_id[0] ? user->rplay_id : "none")) {
           return -1;
         }
-        if(page_append(buf, cap, &len, "</span><span>%s</span></div>",
+        if(page_append(buf, cap, &len,
+                       "</span><span class=\"user-status\">%s</span></div>",
                        user->active ?
                          "<span class=\"badge\">Active</span>" : "&mdash;")) {
           return -1;
@@ -530,7 +555,7 @@ page_build(char* buf, size_t cap, size_t* out_len, pid_t self,
       if(mine && page_append(buf, cap, &len, " (this process)")) {
         return -1;
       }
-      if(page_append(buf, cap, &len, "</span><span>")) {
+      if(page_append(buf, cap, &len, "</span><span class=\"title-id\">")) {
         return -1;
       }
       if(page_text(buf, cap, &len, procs[i].title_id)) {
@@ -541,7 +566,8 @@ page_build(char* buf, size_t cap, size_t* out_len, pid_t self,
         return -1;
       }
       if(page_append(buf, cap, &len,
-                     "<form method=\"POST\" action=\"/plugin/psprocess\">"
+                     "<form class=\"kill-form\" method=\"POST\" "
+                     "action=\"/plugin/psprocess\">"
                      "<input type=\"hidden\" name=\"tab\" value=\"process\">"
                      "<input type=\"hidden\" name=\"pid\" value=\"%d\">%s"
                      "<button type=\"submit\" "

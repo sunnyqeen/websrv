@@ -22,7 +22,7 @@ along with this program; see the file COPYING. If not, see
 #include "plugin_api.h"
 
 
-#define HWMONITOR_BODY_MAX 4096
+#define HWMONITOR_BODY_MAX 8192
 #define SOC_SENSOR_MAX 64
 
 int sceKernelGetCpuTemperature(int *);
@@ -32,8 +32,19 @@ static const char HTML_HEADER[] =
   "<!DOCTYPE html>\r\n"
   "<html>\r\n"
   "<head>\r\n"
+  "<meta charset=\"utf-8\">\r\n"
+  "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\r\n"
   "<meta http-equiv=\"refresh\" content=\"2\">\r\n"
   "<title>HWMonitor</title>\r\n"
+  "<style>"
+  "body{font-family:sans-serif;font-size:16px;max-width:40rem;margin:1.5rem auto;"
+  "padding:0 1rem;color:#222}"
+  "button{font:inherit;padding:.55rem 1rem;display:inline-flex;align-items:center;"
+  "justify-content:center;box-sizing:border-box;min-width:5rem;min-height:2.7rem;"
+  "text-align:center}"
+  "@media(max-width:600px){body{font-size:18px;margin:.75rem auto;padding:0 .75rem}"
+  "}"
+  "</style>\r\n"
   "</head>\r\n"
   "<body>\r\n"
   "<h1>HWMonitor</h1>\r\n";

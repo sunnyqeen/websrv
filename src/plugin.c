@@ -528,7 +528,17 @@ plugin_list_request(struct MHD_Connection* conn) {
 
   len += snprintf(body + len, cap - len,
                   "<!DOCTYPE html>"
-                  "<html><head><title>Plugins</title></head>"
+                  "<html><head><meta charset=\"utf-8\">"
+                  "<meta name=\"viewport\" "
+                  "content=\"width=device-width, initial-scale=1\">"
+                  "<title>Plugins</title><style>"
+                  "body{font-family:sans-serif;font-size:16px;max-width:40rem;"
+                  "margin:1.5rem auto;padding:0 1rem;color:#222}"
+                  "button,a{font:inherit}button{padding:.55rem 1rem}"
+                  "li{margin:.75rem 0}"
+                  "@media(max-width:600px){body{font-size:18px;margin:.75rem auto;"
+                  "padding:0 .75rem}button{min-height:2.7rem}}"
+                  "</style></head>"
                   "<body><h1>Plugins</h1>"
                   "<form method=\"GET\" action=\"/plugin\">"
                   "<button type=\"submit\" name=\"scan\" value=\"1\">"
