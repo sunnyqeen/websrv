@@ -16,14 +16,21 @@ along with this program; see the file COPYING. If not, see
 
 #pragma once
 
+#define USER_INFO_MAX 16
 
 typedef struct user_info {
-  int present;
+  int active;
   char name[32];
   char psn_id[32];
   char rplay_id[24];
 } user_info_t;
 
 
-/* Fill @p info for the foreground user. present is 0 when there is none. */
-void user_load(user_info_t* info);
+typedef struct user_info_list {
+  int count;
+  user_info_t users[USER_INFO_MAX];
+} user_info_list_t;
+
+
+/* Load all registered users, with the foreground user first when present. */
+void user_load_all(user_info_list_t* list);

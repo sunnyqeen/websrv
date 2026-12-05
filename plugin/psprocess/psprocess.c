@@ -25,15 +25,20 @@ along with this program; see the file COPYING. If not, see
 
 #include <sys/sysctl.h>
 
+#include "klog.h"
 #include "plugin_api.h"
 #include "userinfo.h"
 
 
-#define PAGE_MAX (256 * 1024)
+#define PAGE_MAX (2 * 1024 * 1024)
 #define PROC_MAX 1024
 #define PROC_NAME_MAX 64
 #define KINFO_PID_OFF 72
 #define KINFO_NAME_OFF 447
+
+#define TAB_USERINFO 0
+#define TAB_PROCESS  1
+#define TAB_KLOG     2
 
 
 static const char PAGE_HEAD[] =
@@ -45,9 +50,14 @@ static const char PAGE_HEAD[] =
   "h1{font-size:1.4rem}"
   ".note{color:#a40}"
   ".ok{color:#173}"
-  ".row,.head{display:grid;grid-template-columns:minmax(0,1fr) 5.5rem auto;"
+  ".row,.head{display:grid;grid-template-columns:minmax(0,1fr) 8rem 5.5rem auto;"
   "gap:.75rem;align-items:center;padding:.55rem 0;border-bottom:1px solid #ddd}"
   ".head{color:#666;font-size:.85rem;border-bottom:1px solid #bbb}"
+  ".user-row,.user-head{display:grid;"
+  "grid-template-columns:minmax(0,1fr) 9rem 8rem 4.5rem;gap:.75rem;"
+  "align-items:center;padding:.55rem 0;border-bottom:1px solid #ddd}"
+  ".user-head{color:#666;font-size:.85rem;border-bottom:1px solid #bbb}"
+  ".user-row{font-size:.9rem}.user-row span{word-break:break-all}"
   ".name{word-break:break-word}"
   ".self{color:#666}"
   ".pid{font-variant-numeric:tabular-nums}"
@@ -55,6 +65,18 @@ static const char PAGE_HEAD[] =
   ".frame h2{font-size:1.05rem;margin:.9rem 0 .2rem}"
   ".k{margin:.7rem 0 0;color:#666;font-size:.85rem}"
   ".v{margin:.15rem 0 0;font-size:1.05rem;word-break:break-all}"
+  ".badge{display:inline-block;margin-left:.5rem;padding:.15rem .45rem;"
+  "border-radius:1rem;background:#2a7;color:#fff;font-size:.75rem}"
+  ".tabs{display:flex;gap:.35rem;margin:1rem 0}"
+  ".tabs a{padding:.55rem .8rem;border-radius:6px;background:#ddd;color:#222;"
+  "text-decoration:none}"
+  ".tabs a.active{background:#2a7;color:#fff}"
+  "textarea{box-sizing:border-box;width:100%;height:65vh;resize:vertical;"
+  "font-family:monospace;font-size:.85rem;white-space:pre}"
+  ".klog-frame{box-sizing:border-box;width:calc(100vw - 2rem);"
+  "margin-left:calc(50% - 50vw + 1rem);height:calc(100vh - 12rem);"
+  "display:flex;flex-direction:column}"
+  ".klog-frame textarea{flex:1;height:auto;min-height:0;resize:none}"
   ".sysrow{display:flex;justify-content:space-between;align-items:center;gap:1rem;"
   "padding:.7rem 0;border-bottom:1px solid #ddd}"
   ".switch{position:relative;display:inline-block;width:46px;height:26px;flex:0 0 auto}"
@@ -79,17 +101,19 @@ static const char BODY_500[] = "Internal Server Error";
 typedef struct proc_entry {
   pid_t pid;
   char name[PROC_NAME_MAX];
+  char title_id[16];
 } proc_entry_t;
 
 
-static const char* const SYSTEM_PROCESS_NAMES[] = {
-  "mini-syscore.elf",
-  "fs_cleaner.elf",
-  "SceSysAvControl.elf",
-  "SceSysCore.elf",
-  "orbis_audiod.elf",
-  "AgcCompositor.elf",
-};
+typedef struct app_info {
+  uint32_t app_id;
+  uint64_t unknown1;
+  char title_id[14];
+  char unknown2[0x3c];
+} app_info_t;
+
+
+extern int sceKernelGetAppInfo(pid_t pid, app_info_t* info);
 
 
 static int
@@ -114,24 +138,25 @@ page_append(char* buf, size_t cap, size_t* len, const char* fmt, ...) {
 
 
 static int
-page_escape(char* buf, size_t cap, size_t* len, const char* text) {
-  const char* p;
+page_escape_n(char* buf, size_t cap, size_t* len, const char* text,
+              size_t text_len) {
+  size_t i;
 
-  for(p=text ? text : ""; *p; p++) {
+  for(i=0; i<text_len; i++) {
     const char* rep;
-    char one[2];
 
-    switch(*p) {
+    switch(text[i]) {
     case '&': rep = "&amp;"; break;
     case '<': rep = "&lt;"; break;
     case '>': rep = "&gt;"; break;
     case '"': rep = "&quot;"; break;
+    case 0: rep = " "; break;
     default:
-      one[0] = *p;
-      one[1] = 0;
-      if(page_append(buf, cap, len, "%s", one)) {
+      if(*len >= cap - 1) {
         return -1;
       }
+      buf[(*len)++] = text[i];
+      buf[*len] = 0;
       continue;
     }
     if(page_append(buf, cap, len, "%s", rep)) {
@@ -140,6 +165,13 @@ page_escape(char* buf, size_t cap, size_t* len, const char* text) {
   }
 
   return 0;
+}
+
+
+static int
+page_escape(char* buf, size_t cap, size_t* len, const char* text) {
+  return page_escape_n(buf, cap, len, text ? text : "",
+                       text ? strlen(text) : 0);
 }
 
 
@@ -242,8 +274,16 @@ proc_list(proc_entry_t* out, int cap, int* count, int* truncated) {
           if(n >= cap) {
             *truncated = 1;
           } else {
+            app_info_t appinfo;
+
             out[n].pid = ki_pid;
             proc_copy_name(out[n].name, ptr, ki_structsize);
+            memset(&appinfo, 0, sizeof(appinfo));
+            if(!sceKernelGetAppInfo(ki_pid, &appinfo)) {
+              memcpy(out[n].title_id, appinfo.title_id,
+                     sizeof(appinfo.title_id));
+              out[n].title_id[sizeof(appinfo.title_id)] = 0;
+            }
             n++;
           }
         }
@@ -305,56 +345,63 @@ query_flag(const plugin_query_data_t* query, const char* key, const char* value)
 
 
 static int
-proc_shown(const char* name, int show_system) {
-  size_t len;
-  size_t i;
-
-  if(show_system) {
-    return 1;
+query_tab(const plugin_query_data_t* query) {
+  if(query_flag(query, "tab", "userinfo")) {
+    return TAB_USERINFO;
   }
-  if(!name || !name[0]) {
-    return 0;
+  if(query_flag(query, "tab", "klog")) {
+    return TAB_KLOG;
   }
-  len = strlen(name);
-  if(len < 4 || strcmp(name + len - 4, ".elf")) {
-    return 0;
-  }
-  for(i=0; i<sizeof(SYSTEM_PROCESS_NAMES)/sizeof(SYSTEM_PROCESS_NAMES[0]); i++) {
-    if(!strcmp(name, SYSTEM_PROCESS_NAMES[i])) {
-      return 0;
-    }
-  }
-  return 1;
+  return TAB_PROCESS;
 }
 
 
 static int
-page_field(char* buf, size_t cap, size_t* len, const char* label, const char* value) {
-  if(page_append(buf, cap, len, "<p class=\"k\">%s</p><p class=\"v\">", label)) {
-    return -1;
+proc_shown(const proc_entry_t* proc, int show_system) {
+  size_t len;
+
+  if(show_system) {
+    return 1;
   }
-  if(page_text(buf, cap, len, value)) {
-    return -1;
+  if(!proc->name[0] || proc->title_id[0]) {
+    return 0;
   }
-  return page_append(buf, cap, len, "</p>");
+  len = strlen(proc->name);
+  return len >= 4 && !strcmp(proc->name + len - 4, ".elf");
 }
 
 
 static int
 page_build(char* buf, size_t cap, size_t* out_len, pid_t self,
-           const user_info_t* user, const proc_entry_t* procs, int count,
-           int truncated, int show_system, const char* status, int status_ok) {
+           const user_info_list_t* users, const proc_entry_t* procs, int count,
+           int truncated, int show_system, int tab, const char* klog,
+           size_t klog_len, int klog_error, const char* status, int status_ok) {
   size_t len = 0;
   int i;
   int shown = 0;
 
   for(i=0; i<count; i++) {
-    if(proc_shown(procs[i].name, show_system)) {
+    if(proc_shown(&procs[i], show_system)) {
       shown++;
     }
   }
 
   if(page_append(buf, cap, &len, "%s", PAGE_HEAD)) {
+    return -1;
+  }
+
+  if(page_append(buf, cap, &len,
+                 "<nav class=\"tabs\">"
+                 "<a class=\"%s\" href=\"/plugin/psprocess?tab=process%s\">Process</a>"
+                 "<a class=\"%s\" href=\"/plugin/psprocess?tab=userinfo%s\">UserInfo</a>"
+                 "<a class=\"%s\" href=\"/plugin/psprocess?tab=klog%s\">Klog</a>"
+                 "</nav>",
+                 tab == TAB_PROCESS ? "active" : "",
+                 show_system ? "&amp;system=1" : "",
+                 tab == TAB_USERINFO ? "active" : "",
+                 show_system ? "&amp;system=1" : "",
+                 tab == TAB_KLOG ? "active" : "",
+                 show_system ? "&amp;system=1" : "")) {
     return -1;
   }
 
@@ -371,37 +418,75 @@ page_build(char* buf, size_t cap, size_t* out_len, pid_t self,
     if(status_ok &&
        page_append(buf, cap, &len,
                    "<script>setTimeout(function(){"
-                   "location.replace(\"/plugin/psprocess%s\");},1000);</script>",
-                   show_system ? "?system=1" : "")) {
+                   "location.replace(\"/plugin/psprocess?tab=process%s\");"
+                   "},1000);</script>",
+                   show_system ? "&system=1" : "")) {
       return -1;
     }
   }
 
-  if(user->present) {
-    if(page_append(buf, cap, &len, "<section class=\"frame\">")) {
+  if(tab == TAB_USERINFO) {
+    if(page_append(buf, cap, &len,
+                   "<form method=\"GET\" action=\"/plugin/psprocess\" class=\"actions\">"
+                   "<input type=\"hidden\" name=\"tab\" value=\"userinfo\">"
+                   "%s<button type=\"submit\" class=\"refresh\">Refresh</button></form>",
+                   show_system ?
+                     "<input type=\"hidden\" name=\"system\" value=\"1\">" : "")) {
       return -1;
     }
-    if(page_field(buf, cap, &len, "User", user->name)) {
-      return -1;
-    }
-    if(page_field(buf, cap, &len, "PSNId",
-                  user->psn_id[0] ? user->psn_id : "none")) {
-      return -1;
-    }
-    if(page_field(buf, cap, &len, "RPlayId",
-                  user->rplay_id[0] ? user->rplay_id : "none")) {
-      return -1;
-    }
-    if(page_append(buf, cap, &len, "</section>")) {
-      return -1;
-    }
-  }
 
-  if(page_append(buf, cap, &len,
+    if(users->count > 0) {
+      if(page_append(buf, cap, &len,
+                     "<section class=\"frame\"><h2>Users</h2>"
+                     "<div class=\"user-head\"><span>User</span><span>PSNId</span>"
+                     "<span>RPlayId</span><span>Status</span></div>")) {
+        return -1;
+      }
+
+      for(i=0; i<users->count; i++) {
+        const user_info_t* user = &users->users[i];
+
+        if(page_append(buf, cap, &len, "<div class=\"user-row\"><span>")) {
+          return -1;
+        }
+        if(page_text(buf, cap, &len, user->name)) {
+          return -1;
+        }
+        if(page_append(buf, cap, &len, "</span><span>")) {
+          return -1;
+        }
+        if(page_text(buf, cap, &len,
+                     user->psn_id[0] ? user->psn_id : "none")) {
+          return -1;
+        }
+        if(page_append(buf, cap, &len, "</span><span>")) {
+          return -1;
+        }
+        if(page_text(buf, cap, &len,
+                     user->rplay_id[0] ? user->rplay_id : "none")) {
+          return -1;
+        }
+        if(page_append(buf, cap, &len, "</span><span>%s</span></div>",
+                       user->active ?
+                         "<span class=\"badge\">Active</span>" : "&mdash;")) {
+          return -1;
+        }
+      }
+      if(page_append(buf, cap, &len, "</section>")) {
+        return -1;
+      }
+    } else if(page_append(buf, cap, &len,
+                          "<p class=\"note\">No users found.</p>")) {
+      return -1;
+    }
+  } else if(tab == TAB_PROCESS) {
+    if(page_append(buf, cap, &len,
                  "<form method=\"GET\" action=\"/plugin/psprocess\" class=\"actions\">"
+                 "<input type=\"hidden\" name=\"tab\" value=\"process\">"
                  "<button type=\"submit\" class=\"refresh\">Refresh</button>%s"
                  "</form><section class=\"frame\"><h2>Processes</h2>"
                  "<form method=\"GET\" action=\"/plugin/psprocess\" class=\"sysrow\">"
+                 "<input type=\"hidden\" name=\"tab\" value=\"process\">"
                  "<span>Show system processes</span>"
                  "<label class=\"switch\">"
                  "<input type=\"checkbox\" name=\"system\" value=\"1\" "
@@ -412,55 +497,97 @@ page_build(char* buf, size_t cap, size_t* out_len, pid_t self,
                  show_system ? " checked" : "",
                  shown, shown == 1 ? "" : "es",
                  truncated ? " (list truncated)" : "")) {
-    return -1;
-  }
-
-  if(page_append(buf, cap, &len,
-                 "<div class=\"head\"><span>Name</span><span>PID</span><span></span></div>")) {
-    return -1;
-  }
-
-  for(i=0; i<count; i++) {
-    int mine = procs[i].pid == self;
-
-    if(!proc_shown(procs[i].name, show_system)) {
-      continue;
+      return -1;
     }
 
-    if(cap - len < 768) {
-      if(page_append(buf, cap, &len, "<p class=\"note\">List truncated.</p>")) {
+    if(page_append(buf, cap, &len,
+                   "<div class=\"head\"><span>Name</span><span>Title ID</span>"
+                   "<span>PID</span><span></span></div>")) {
+      return -1;
+    }
+
+    for(i=0; i<count; i++) {
+      int mine = procs[i].pid == self;
+
+      if(!proc_shown(&procs[i], show_system)) {
+        continue;
+      }
+
+      if(cap - len < 768) {
+        if(page_append(buf, cap, &len, "<p class=\"note\">List truncated.</p>")) {
+          return -1;
+        }
+        break;
+      }
+
+      if(page_append(buf, cap, &len, "<div class=\"row\"><span class=\"name%s\">",
+                     mine ? " self" : "")) {
         return -1;
       }
-      break;
+      if(page_text(buf, cap, &len, procs[i].name)) {
+        return -1;
+      }
+      if(mine && page_append(buf, cap, &len, " (this process)")) {
+        return -1;
+      }
+      if(page_append(buf, cap, &len, "</span><span>")) {
+        return -1;
+      }
+      if(page_text(buf, cap, &len, procs[i].title_id)) {
+        return -1;
+      }
+      if(page_append(buf, cap, &len, "</span><span class=\"pid\">%d</span>",
+                     (int)procs[i].pid)) {
+        return -1;
+      }
+      if(page_append(buf, cap, &len,
+                     "<form method=\"POST\" action=\"/plugin/psprocess\">"
+                     "<input type=\"hidden\" name=\"tab\" value=\"process\">"
+                     "<input type=\"hidden\" name=\"pid\" value=\"%d\">%s"
+                     "<button type=\"submit\" "
+                     "onclick=\"return confirm('Kill this process?')\"%s>"
+                     "Kill</button></form></div>",
+                     (int)procs[i].pid,
+                     show_system ?
+                       "<input type=\"hidden\" name=\"system\" value=\"1\">" : "",
+                     mine ? " disabled" : "")) {
+        return -1;
+      }
     }
 
-    if(page_append(buf, cap, &len, "<div class=\"row\"><span class=\"name%s\">",
-                   mine ? " self" : "")) {
+    if(page_append(buf, cap, &len, "</section>")) {
       return -1;
     }
-    if(page_text(buf, cap, &len, procs[i].name)) {
-      return -1;
-    }
-    if(mine && page_append(buf, cap, &len, " (this process)")) {
-      return -1;
-    }
-    if(page_append(buf, cap, &len, "</span><span class=\"pid\">%d</span>",
-                   (int)procs[i].pid)) {
-      return -1;
-    }
+  } else {
     if(page_append(buf, cap, &len,
-                   "<form method=\"POST\" action=\"/plugin/psprocess\">"
-                   "<input type=\"hidden\" name=\"pid\" value=\"%d\">%s"
-                   "<button type=\"submit\" onclick=\"return confirm('Kill this process?')\"%s>"
-                   "Kill</button></form></div>",
-                   (int)procs[i].pid,
-                   show_system ? "<input type=\"hidden\" name=\"system\" value=\"1\">" : "",
-                   mine ? " disabled" : "")) {
+                   "<form method=\"GET\" action=\"/plugin/psprocess\" class=\"actions\">"
+                   "<input type=\"hidden\" name=\"tab\" value=\"klog\">"
+                   "%s<button type=\"submit\" class=\"refresh\">Refresh</button></form>"
+                   "<section class=\"frame klog-frame\"><h2>Klog</h2>",
+                   show_system ?
+                     "<input type=\"hidden\" name=\"system\" value=\"1\">" : "")) {
+      return -1;
+    }
+    if(klog_error) {
+      if(page_append(buf, cap, &len,
+                     "<p class=\"note\">Failed to read the klog buffer.</p>")) {
+        return -1;
+      }
+    } else if(page_append(buf, cap, &len,
+                          "<textarea readonly spellcheck=\"false\">")) {
+      return -1;
+    } else if(page_escape_n(buf, cap, &len, klog, klog_len)) {
+      return -1;
+    } else if(page_append(buf, cap, &len, "</textarea>")) {
+      return -1;
+    }
+
+    if(page_append(buf, cap, &len, "</section>")) {
       return -1;
     }
   }
 
-  if(page_append(buf, cap, &len, "</section>%s", PAGE_FOOT)) {
+  if(page_append(buf, cap, &len, "%s", PAGE_FOOT)) {
     return -1;
   }
 
@@ -487,9 +614,11 @@ page_error(plugin_context_t ctx, plugin_response_fn respond) {
 
 static int
 page_respond(plugin_context_t ctx, plugin_response_fn respond,
-             pid_t self, const user_info_t* user, const proc_entry_t* procs,
-             int count, int truncated, int show_system, const char* status,
-             int status_ok) {
+             pid_t self, const user_info_list_t* users,
+             const proc_entry_t* procs,
+             int count, int truncated, int show_system, int tab,
+             const char* klog, size_t klog_len, int klog_error,
+             const char* status, int status_ok) {
   plugin_response_header_t cache;
   plugin_response_header_t type;
   plugin_response_data_t resp;
@@ -498,8 +627,9 @@ page_respond(plugin_context_t ctx, plugin_response_fn respond,
   int ret;
 
   body = malloc(PAGE_MAX);
-  if(!body || page_build(body, PAGE_MAX, &len, self, user, procs, count,
-                         truncated, show_system, status, status_ok)) {
+  if(!body || page_build(body, PAGE_MAX, &len, self, users, procs, count,
+                         truncated, show_system, tab, klog, klog_len,
+                         klog_error, status, status_ok)) {
     free(body);
     return page_error(ctx, respond);
   }
@@ -532,26 +662,33 @@ psprocess_plugin_handle_request(plugin_context_t ctx, const char* url,
                                 const plugin_query_data_t* query,
                                 const plugin_post_data_t* post,
                                 plugin_response_fn respond) {
-  proc_entry_t* procs;
-  user_info_t user;
+  proc_entry_t* procs = 0;
+  user_info_list_t users;
+  char* klog = 0;
+  size_t klog_len = 0;
   pid_t self = getpid();
   pid_t target = 0;
   int count = 0;
   int truncated = 0;
   int status_ok = 0;
   int show_system;
+  int klog_error = 0;
+  int tab;
   char status[160];
   int listed;
 
   status[0] = 0;
+  memset(&users, 0, sizeof(users));
   show_system = query_flag(query, "system", "1") ||
                 query_flag((const plugin_query_data_t*)post, "system", "1");
+  tab = query_tab(query);
 
   if(strcmp(url, "/plugin/psprocess") && strcmp(url, "/plugin/psprocess/")) {
     return 1;
   }
 
   if(!strcmp(method, PLUGIN_METHOD_POST)) {
+    tab = TAB_PROCESS;
     if(post_pid(post, &target)) {
       snprintf(status, sizeof(status), "Missing process id.");
     } else if(target == self) {
@@ -568,24 +705,30 @@ psprocess_plugin_handle_request(plugin_context_t ctx, const char* url,
     return 1;
   }
 
-  procs = calloc(PROC_MAX, sizeof(proc_entry_t));
-  if(!procs) {
-    return page_error(ctx, respond);
-  }
+  if(tab == TAB_PROCESS) {
+    procs = calloc(PROC_MAX, sizeof(proc_entry_t));
+    if(!procs) {
+      return page_error(ctx, respond);
+    }
 
-  listed = proc_list(procs, PROC_MAX, &count, &truncated);
-  if(listed) {
-    snprintf(status, sizeof(status), "Failed to list processes.");
-    status_ok = 0;
-    count = 0;
+    listed = proc_list(procs, PROC_MAX, &count, &truncated);
+    if(listed) {
+      snprintf(status, sizeof(status), "Failed to list processes.");
+      status_ok = 0;
+      count = 0;
+    }
+  } else if(tab == TAB_USERINFO) {
+    user_load_all(&users);
+  } else {
+    klog_error = klog_snapshot(&klog, &klog_len);
   }
-
-  user_load(&user);
 
   {
-    int ret = page_respond(ctx, respond, self, &user, procs, count, truncated,
-                           show_system, status, status_ok);
+    int ret = page_respond(ctx, respond, self, &users, procs, count, truncated,
+                           show_system, tab, klog ? klog : "", klog_len,
+                           klog_error, status, status_ok);
     free(procs);
+    free(klog);
     return ret;
   }
 }

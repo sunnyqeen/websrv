@@ -24,7 +24,7 @@ install: $(PLUGIN)
 	  cp -f $(PLUGIN) ../../plugin/psprocess/; \
 	fi
 
-$(PLUGIN): psprocess.c userinfo.c
+$(PLUGIN): psprocess.c userinfo.c klog.c
 	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS)
 
 clean:

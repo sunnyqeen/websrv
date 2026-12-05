@@ -23,9 +23,6 @@ along with this program; see the file COPYING. If not, see
 
 #define REG_KEY_USERNAME   125829632
 #define REG_KEY_ACCOUNT_ID 125830400
-#define REG_USER_SLOTS     16
-
-
 int32_t sceUserServiceGetForegroundUser(int32_t* userId);
 int32_t sceUserServiceGetUserName(int32_t userId, char* name, size_t maxSize);
 int32_t sceRegMgrGetStr(uint32_t key, char* value, size_t size);
@@ -76,54 +73,63 @@ b64_encode(const uint8_t* in, size_t len, char* out, size_t cap) {
 
 
 void
-user_load(user_info_t* info) {
+user_load_all(user_info_list_t* list) {
   int32_t fg_user = -1;
   char user_name[17];
   int slot;
+  int active_index = -1;
 
-  memset(info, 0, sizeof(*info));
+  memset(list, 0, sizeof(*list));
   memset(user_name, 0, sizeof(user_name));
 
-  if(sceUserServiceGetForegroundUser(&fg_user) || fg_user <= 0) {
-    return;
+  if(!sceUserServiceGetForegroundUser(&fg_user) && fg_user > 0) {
+    if(sceUserServiceGetUserName(fg_user, user_name, sizeof(user_name))) {
+      user_name[0] = 0;
+    }
+    user_name[sizeof(user_name) - 1] = 0;
   }
 
-  info->present = 1;
-  if(sceUserServiceGetUserName(fg_user, user_name, sizeof(user_name))) {
-    return;
-  }
-
-  user_name[sizeof(user_name) - 1] = 0;
-  if(!user_name[0]) {
-    return;
-  }
-  snprintf(info->name, sizeof(info->name), "%s", user_name);
-
-  for(slot=0; slot<REG_USER_SLOTS; slot++) {
+  for(slot=0; slot<USER_INFO_MAX; slot++) {
     uint32_t off = (uint32_t)slot * 65536;
     uint8_t account_id[8];
     uint64_t account_val = 0;
     char reg_name[32];
+    user_info_t* info;
 
     memset(reg_name, 0, sizeof(reg_name));
     memset(account_id, 0, sizeof(account_id));
     sceRegMgrGetStr(REG_KEY_USERNAME + off, reg_name, sizeof(reg_name));
     reg_name[sizeof(reg_name) - 1] = 0;
-    if(!reg_name[0] || strcmp(reg_name, user_name)) {
+    if(!reg_name[0]) {
       continue;
+    }
+
+    info = &list->users[list->count];
+    snprintf(info->name, sizeof(info->name), "%s", reg_name);
+    if(active_index < 0 && user_name[0] && !strcmp(reg_name, user_name)) {
+      info->active = 1;
+      active_index = list->count;
     }
 
     sceRegMgrGetBin(REG_KEY_ACCOUNT_ID + off, account_id, sizeof(account_id));
     memcpy(&account_val, account_id, sizeof(account_val));
-    if(!account_val) {
-      break;
+    if(account_val) {
+      snprintf(info->psn_id, sizeof(info->psn_id),
+               "%02x%02x%02x%02x%02x%02x%02x%02x",
+               account_id[0], account_id[1], account_id[2], account_id[3],
+               account_id[4], account_id[5], account_id[6], account_id[7]);
+      b64_encode(account_id, sizeof(account_id), info->rplay_id,
+                 sizeof(info->rplay_id));
     }
 
-    snprintf(info->psn_id, sizeof(info->psn_id),
-             "%02x%02x%02x%02x%02x%02x%02x%02x",
-             account_id[0], account_id[1], account_id[2], account_id[3],
-             account_id[4], account_id[5], account_id[6], account_id[7]);
-    b64_encode(account_id, sizeof(account_id), info->rplay_id, sizeof(info->rplay_id));
-    break;
+    list->count++;
+  }
+
+  if(active_index > 0) {
+    user_info_t active = list->users[active_index];
+
+    memmove(&list->users[1], &list->users[0],
+            (size_t)active_index * sizeof(list->users[0]));
+    list->users[0] = active;
   }
 }
